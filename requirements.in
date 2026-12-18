@@ -1,0 +1,3 @@
+fastapi==0.168.3
+uvicorn==0.58.0
+legion @ git+https://github.com/huggingface/legion.git@c49aeccacf4a9f9ae19099bdb1262053c5cda6a1

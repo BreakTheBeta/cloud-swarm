@@ -1,0 +1,14 @@
+.probe/
+models/
+*.log
+.run.lock
+__pycache__/
+.venv/
+node_modules/
+.runs/
+
+.env
+.env.*
+*.gguf
+*.pem
+.DS_Store

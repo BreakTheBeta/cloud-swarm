@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cloud Swarm · 4090 memory planner</title>
+<style>
+body{margin:0;color:var(--foreground,light-dark(#152137,#edf2fc));font:14px/1.45 var(--font-sans,system-ui);font-variant-numeric:tabular-nums}
+:root{color-scheme:light dark;--line:var(--border,light-dark(#dce2e9,#384457));--dim:var(--muted-foreground,light-dark(#58677b,#abb9ca));--w:#5984e9;--kv:#22af99;--rs:#bb8dec;--work:#e8ac46;--over:light-dark(#bc3842,#ff8b82)}
+main{max-width:950px;margin:auto}header,section,.legend{display:flex;flex-wrap:wrap;gap:9px 15px;align-items:center}
+header{justify-content:space-between}h2{font-size:18px;margin:0}small,label,.legend,footer{color:var(--dim);font-size:12px}
+section{margin:16px 0;display:grid;grid-template-columns:repeat(4,1fr)}
+select{display:block;margin-top:4px;width:100%;padding:7px 4px;border-radius:6px;background:var(--card,Canvas);border:1px solid var(--line);color:var(--foreground,CanvasText);font:600 14px system-ui}
+option{background:Canvas;color:CanvasText}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+.row{display:grid;grid-template-columns:110px 1fr 55px 53px;align-items:center;gap:9px;text-align:right;font-size:13px;min-height:34px}
+.row>*:first-child{text-align:left}.bar{display:flex;height:17px;border-radius:4px;overflow:hidden;background:var(--line);position:relative}
+.bar:after{content:'';position:absolute;right:0;width:var(--reserve);height:100%;border-left:1px dashed currentColor;background:repeating-linear-gradient(135deg,transparent 0 3px,#8885 3px 5px)}
+.bar span{flex-shrink:0}.bad{color:var(--over)}.head{color:var(--dim);font-size:11px;margin-top:7px;border-bottom:1px solid var(--line)}
+#summary{margin:10px 0;padding:10px 0;border-block:1px solid var(--line);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:12px;text-align:right}th,td{padding:5px 2px}th:first-child,td:first-child{text-align:left}tr+tr{border-top:1px solid var(--line)}
+summary{cursor:pointer;font-weight:600;margin:12px 0}footer{margin-top:12px}a{color:inherit}
+@media(max-width:530px){section{grid-template-columns:1fr 1fr}.row{grid-template-columns:90px 1fr 42px 37px;gap:4px;font-size:11px}.head{font-size:10px}.legend{gap:6px 10px}table{font-size:10px}}
+</style>
+<main><header><h2>Cloud Swarm · RTX 4090</h2><small>23.60 GiB CUDA capacity · apps cleared</small></header>
+<section>
+<label>Agents<select id="agents"></select></label><label>Tokens per agent<select id="windowSize"></select></label>
+<label>KV cache<select id="cache"><option value="q8_0">Q8</option><option value="f16">FP16</option><option value="q4_0">Q4</option></select></label>
+<label>Reserve<select id="margin"></select></label></section>
+<div class="legend"><span><i style="background:var(--w)"></i>Weights</span><span><i style="background:var(--kv)"></i>KV cache</span><span><i style="background:var(--rs)"></i>State</span><span><i style="background:var(--work)"></i>Compute</span><span>▧ Reserve</span></div>
+<div class="row head"><span>Version</span><span>GPU memory</span><span>GiB</span><span>Max/slot</span></div>
+<div id="bars"></div><div id="summary"></div>
+<small>Max/slot is the largest window within budget in 8K steps. Red totals exceed budget. Bars end at physical capacity. 1K = 1,024 tokens.</small>
+<details open><summary>Weight placement and maximum tokens per agent</summary>
+<table><thead><tr><th>Version</th><th>GPU GiB</th><th>Host GiB</th><th>1 slot</th><th>2</th><th>4</th><th>8</th><th>16</th></tr></thead><tbody id="matrix"></tbody></table></details>
+<footer>Host shows mapped weights only. All agents share one model. Each window includes input, history and generation. Reserve covers CUDA overhead and transient allocations. Estimates use llama.cpp with Flash Attention, batch 512 and microbatch 256. Text only. <a href="https://huggingface.co/HuggingFaceSwarms/SmolSwarm-9B-GGUF">Model files</a></footer>
+</main>
+<script>
+const models={"Q4_K_M": [4861, 4553, 1088, 545], "Mixed-Q4_K_XL": [5133, 4553, 1088, 545], "Q5_K_M": [5595, 4553, 1088, 666], "Mixed-Q5_K_XL": [5753, 4553, 1088, 666], "Q6_K": [6306, 4553, 1088, 795], "Mixed-Q6_K_XL": [7310, 4553, 1088, 1030], "Q8_0": [8045, 4553, 1088, 1030], "Mixed-Q8_K_XL": [10422, 4553, 1088, 1940], "BF16": [15140, 4553, 1088, 1940]},grid={"q8_0-4": {"8": 164, "16": 296, "32": 560, "48": 824, "64": 1088, "80": 1352, "96": 1616, "112": 1880, "128": 2144, "144": 2408, "160": 2672, "176": 2936, "192": 3200, "208": 3464, "224": 3728, "240": 3992}, "q8_0-8": {"8": 292, "16": 552, "32": 1072, "48": 1592, "64": 2112, "80": 2632, "96": 3152, "112": 3672, "128": 4192}, "q8_0-1": {"8": 68, "16": 104, "32": 176, "48": 248, "64": 320, "80": 392, "96": 464, "112": 536, "128": 608, "144": 680, "160": 752, "176": 824, "192": 896, "208": 968, "224": 1040, "240": 1112, "256": 1184}, "q8_0-2": {"8": 100, "16": 168, "32": 304, "48": 440, "64": 576, "80": 712, "96": 848, "112": 984, "128": 1120, "144": 1256, "160": 1392, "176": 1528, "192": 1664, "208": 1800, "224": 1936, "240": 2072, "256": 2208}, "q8_0-16": {"8": 548, "16": 1064, "32": 2096, "48": 3128, "64": 4160}, "f16-4": {"8": 56, "16": 60, "32": 68, "48": 76, "64": 84, "80": 92, "96": 100, "112": 108, "128": 116, "144": 124, "160": 132}, "f16-8": {"8": 72, "16": 76, "32": 84, "48": 92, "64": 100, "80": 108}, "f16-1": {"8": 56, "16": 60, "32": 68, "48": 76, "64": 84, "80": 92, "96": 100, "112": 108, "128": 116, "144": 124, "160": 132, "176": 140, "192": 148, "208": 156, "224": 164, "240": 172, "256": 180}, "f16-2": {"8": 56, "16": 60, "32": 68, "48": 76, "64": 84, "80": 92, "96": 100, "112": 108, "128": 116, "144": 124, "160": 132, "176": 140, "192": 148, "208": 156, "224": 164, "240": 172, "256": 180}, "f16-16": {"8": 105, "16": 109, "32": 117, "48": 125}, "q4_0-4": {"8": 164, "16": 296, "32": 560, "48": 824, "64": 1088, "80": 1352, "96": 1616, "112": 1880, "128": 2144, "144": 2408, "160": 2672, "176": 2936, "192": 3200, "208": 3464, "224": 3728, "240": 3992, "256": 4256}, "q4_0-8": {"8": 292, "16": 552, "32": 1072, "48": 1592, "64": 2112, "80": 2632, "96": 3152, "112": 3672, "128": 4192, "144": 4712, "160": 5232, "176": 5752, "192": 6272}, "q4_0-1": {"8": 68, "16": 104, "32": 176, "48": 248, "64": 320, "80": 392, "96": 464, "112": 536, "128": 608, "144": 680, "160": 752, "176": 824, "192": 896, "208": 968, "224": 1040, "240": 1112, "256": 1184}, "q4_0-2": {"8": 100, "16": 168, "32": 304, "48": 440, "64": 576, "80": 712, "96": 848, "112": 984, "128": 1120, "144": 1256, "160": 1392, "176": 1528, "192": 1664, "208": 1800, "224": 1936, "240": 2072, "256": 2208}, "q4_0-16": {"8": 548, "16": 1064, "32": 2096, "48": 3128, "64": 4160, "80": 5192, "96": 6224}},cap=24163,slots=[1,2,4,8,16],sizes=Array.from({length:32},(_,i)=>8*(i+1));
+const el=id=>document.getElementById(id),g=m=>(m/1024).toFixed(2);
+function fill(id,items,unit,selected){el(id).innerHTML=items.map(i=>'<option value="'+i+'">'+i+unit+'</option>').join('');el(id).value=selected}
+fill('agents',slots,'',4);fill('windowSize',sizes,'K',128);fill('margin',[0,.5,1,1.5,2,3,4,5,6],' GiB',1.5);
+function draw(){
+ const n=+el('agents').value,k=+el('windowSize').value,c=el('cache').value,r=+el('margin').value*1024,budget=cap-r;
+ const rate={q8_0:17,f16:32,q4_0:9}[c];
+ function compute(s,t){
+  const row=grid[c+'-'+s],keys=Object.keys(row).map(Number);
+  if(row[t]!=null)return row[t];
+  const high=keys.find(x=>x>t)||keys.at(-1),low=keys[keys.indexOf(high)-1];
+  return Math.ceil(row[low]+(t-low)*(row[high]-row[low])/(high-low))
+ }
+ function max(w,s){return sizes.filter(t=>w+s*(rate*t+50.25)+compute(s,t)<=budget).pop()||0}
+ const kv=n*k*rate,rs=n*50.25,work=compute(n,k),extra=kv+rs+work;
+ document.documentElement.style.setProperty('--reserve',100*r/cap+'%');
+ let bars='',matrix='';
+ for(const [name,[w,,,host]] of Object.entries(models)){
+  const label=name.replace('Mixed-','Mix ').replace('_K_XL',' XL'),total=w+extra;
+  const parts=[w,kv,rs,work].map((val,i)=>'<span style="width:'+100*val/cap+'%;background:var(--'+['w','kv','rs','work'][i]+')"></span>').join('');
+  bars+='<div class="row"><span>'+label+'</span><div class="bar" title="'+g(w)+' GiB weights · '+g(extra)+' GiB context and compute">'+parts+'</div><b class="'+(total>budget?'bad':'')+'">'+g(total)+'</b><span>'+max(w,n)+'K</span></div>';
+  matrix+='<tr><td>'+label+'</td><td>'+g(w)+'</td><td>'+g(host)+'</td>'+slots.map(s=>'<td>'+max(w,s)+'K</td>').join('')+'</tr>'
+ }
+ el('bars').innerHTML=bars;el('matrix').innerHTML=matrix;
+ el('summary').innerHTML='<b>'+g(budget)+' GiB budget</b> · '+(k*n*1024).toLocaleString('en-US')+' total tokens<br>'+g(kv)+' GiB cache + '+g(rs)+' GiB state + '+g(work)+' GiB compute = <b>'+g(extra)+' GiB beyond weights</b>';
+}
+document.querySelectorAll('select').forEach(e=>e.onchange=draw);draw()
+</script>
